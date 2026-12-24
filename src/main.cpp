@@ -22,6 +22,7 @@
 #include <Pecera.h>
 #include <Lumi.h>
 #include <Tirador.h>
+#include "logo.h"
 
 #define TFT_CS   15
 #define TFT_DC    2
@@ -48,14 +49,21 @@ const int MAX_SECRETOS = 20;  // cuantos logins fallidos recuerda la placa
 Preferences config;  // guarda el nombre del WiFi, el titulo y los logins fallidos
 String tituloLogin;  // titulo grande del login; se lee al arrancar
 
-// Imagenes del login: hasta 3 guardadas en la memoria de archivos (LittleFS).
-// Lo que habia al arrancar es lo que se muestra; subir o borrar se aplica al reiniciar.
-const char* ARCH_IMG[3] = { "/img0.bin", "/img1.bin", "/img2.bin" };
+// Imagenes del login: se guardan en la memoria de archivos (LittleFS) y se
+// elige cual se muestra. Se pueden anadir, recortar con zoom y borrar.
+const int MAX_IMGS = 8;  // cuantas imagenes se pueden guardar en total
 const char* ARCH_TMP = "/subida.tmp";
 const size_t MAX_IMG_BYTES = 200 * 1024;  // limite por imagen (ya llega encogida)
-bool imgActiva[3] = { false, false, false };
-int imgW[3] = { 0, 0, 0 };  // ancho/alto elegidos; 0 = tal cual (mantiene proporciones)
-int imgH[3] = { 0, 0, 0 };
+bool imgActiva[MAX_IMGS] = { false };  // que huecos tienen imagen
+int imgSeleccion = 0;  // que imagen se muestra en el login (-1 = ninguna)
+String archImg(int n) { return "/img" + String(n) + ".bin"; }  // nombre del archivo
+
+// Fondos del login: mismo sistema que los logos, mas un color de fondo
+const int MAX_FONDOS = 4;
+bool fonActiva[MAX_FONDOS] = { false };
+int fonSeleccion = 0;            // fondo que se muestra (-1 = solo color)
+String colorFondo = "#140000";   // color del fondo (y cuando no hay imagen)
+String archFon(int n) { return "/fon" + String(n) + ".bin"; }
 
 // Estado de la subida de una imagen en curso
 File subida;
@@ -63,6 +71,7 @@ size_t subidaBytes = 0;
 bool subidaBien = false;
 int slotSubiendo = 0;
 String tipoSubida;
+bool subiendoFondo = false;  // la subida en curso es un fondo (si no, un logo)
 
 bool reiniciarPendiente = false;  // reinicio pedido desde el movil
 unsigned long reinicioEn = 0;     // cuando hacerlo (tras enviar la respuesta)
@@ -250,8 +259,8 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   pre { white-space: pre-wrap; word-break: break-word; background: #1d2630; padding: 10px; border-radius: 10px; font-size: 14px; }
   #login { min-height: 80vh; display: flex; flex-direction: column; align-items: center; justify-content: center; }
   .loginTitulo { text-align: center; margin-bottom: 18px; }
-  .tituloGrande { font-size: 34px; font-weight: bold; color: #0a2540; }
-  .subtitulo { font-size: 15px; color: #2b4a66; margin-top: 4px; }
+  .tituloGrande { font-size: 34px; font-weight: bold; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,.85); }
+  .subtitulo { font-size: 15px; color: #e8eef5; margin-top: 4px; text-shadow: 0 1px 6px rgba(0,0,0,.85); }
   .card { width: 100%; max-width: 360px; background: rgba(23, 31, 43, 0.82); border: 1px solid #263244; border-radius: 18px; padding: 28px 22px; }
   .card h2 { text-align: center; border: 0; }
   .logo { width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 50%; background: linear-gradient(135deg,#0ff,#0a8f82); color: #012; font-size: 32px; font-weight: bold; display: flex; align-items: center; justify-content: center; }
@@ -272,7 +281,7 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   #login input { border-radius: 0; }  /* cajas del login rectangulares */
   /* Solo en la pagina de login (body.reg): fondo blanco y cabecera */
   #regHeader { display: none; }
-  body.reg { background: #fff; }
+  body.reg { __FONDOCSS__ min-height: 100vh; }
   body.reg #regHeader { display: block; background: #242f40; color: #fff; text-align: center; font-weight: bold; font-size: 20px; padding: 16px; margin: -16px -16px 24px; }
 </style>
 </head>
@@ -281,10 +290,7 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   <div id="login">
     <div class="loginTitulo">
       __IMAGENES__
-      <div style="display:flex;align-items:center;justify-content:center;gap:12px">
-        <img src="data:image/png;base64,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" alt="logo" width="56" height="56" style="display:block;flex:0 0 auto">
-        <div class="tituloGrande">__TITULO__</div>
-      </div>
+      <div class="tituloGrande">__TITULO__</div>
       <div class="subtitulo">welcome</div>
     </div>
     <div class="card">
@@ -357,9 +363,20 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <button onclick="enviarTitulo()">Guardar titulo</button>
     <button onclick="reiniciar()" style="margin-top:16px;background:#ff8a5a">Reiniciar ESP32</button>
 
-    <h2>Imagenes del login</h2>
-    <p style="color:#93a4ba;font-size:14px;margin:0 0 8px">Se muestran encima del titulo. Subir o borrar se aplica al reiniciar la placa.</p>
+    <h2>Logos del login</h2>
+    <p style="color:#93a4ba;font-size:14px;margin:0 0 8px">Elige que logo se muestra encima del titulo. Puedes anadir imagenes, recortarlas con zoom (arrastra para mover) y ver debajo como quedaran en el login. Para elegir un archivo desde el movil, abre esta pagina en el navegador.</p>
+    <label>Logo que se muestra en el login
+      <select id="imgsel" onchange="elegirImg()"></select></label>
     <div id="slots"></div>
+    <button id="btnAnadir" onclick="anadirImg()" style="margin-top:4px">+ Anadir imagen</button>
+
+    <h2>Fondo del login</h2>
+    <p style="color:#93a4ba;font-size:14px;margin:0 0 8px">Elige el fondo del login: una imagen o solo un color. Puedes anadir imagenes de fondo, recortarlas con zoom y ver debajo como quedaran. Para elegir un archivo desde el movil, abre esta pagina en el navegador.</p>
+    <label>Color del fondo <input id="fcolor" type="color" value="#140000" onchange="cambiarColorFondo()"></label>
+    <label>Fondo que se muestra
+      <select id="fonsel" onchange="elegirFon()"></select></label>
+    <div id="fslots"></div>
+    <button id="btnAnadirFon" onclick="anadirFon()" style="margin-top:4px">+ Anadir imagen de fondo</button>
 
     <h2>Secretos</h2>
     <div class="grid">
@@ -368,9 +385,10 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     </div>
     <pre id="secretos" hidden></pre>
   </div>
+  <p id="estado">Listo</p>
 <script>
   function el(id){return document.getElementById(id);}
-  function decir(t){el('estado').textContent=t;}
+  function decir(t){var e=el('estado');if(e)e.textContent=t;}
   function pedir(url){decir('Enviando...');return fetch(url).then(r=>r.text()).then(decir).catch(()=>decir('Sin conexion con la placa'));}
 
   function cara(i){return pedir('/cara?exp='+i);}
@@ -422,60 +440,139 @@ const char PAGINA[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       .then(t=>{var s=el('secretos');s.hidden=false;s.textContent=t;})
       .catch(()=>decir('Clave incorrecta'));
   }
-  function crearSlots(){
-    var cont=el('slots');
-    for(var n=0;n<3;n++){
-      cont.insertAdjacentHTML('beforeend',
-        '<div style="border:1px solid #263244;border-radius:12px;padding:12px;margin-bottom:12px">'
-        +'<b>Imagen '+(n+1)+'</b>'
-        +'<input type="file" accept="image/*" id="f'+n+'" style="margin-top:8px">'
-        +'<label>Ajuste<select id="a'+n+'">'
-        +'<option value="orig">Tal cual (mantiene proporciones)</option>'
-        +'<option value="cust">Ancho y alto a mi gusto</option></select></label>'
-        +'<div id="d'+n+'" hidden class="grid">'
-        +'<label>Ancho<input type="number" id="w'+n+'" min="1" max="320" value="120"></label>'
-        +'<label>Alto<input type="number" id="h'+n+'" min="1" max="170" value="120"></label></div>'
-        +'<div class="grid"><button onclick="subirImg('+n+')">Subir</button>'
-        +'<button onclick="borrarImg('+n+')" style="background:#ff8a5a">Borrar</button></div>'
-        +'</div>');
-      el('a'+n).onchange=(function(n){return function(){el('d'+n).hidden=el('a'+n).value!=='cust';};})(n);
-    }
-  }
-  crearSlots();
+  var IMGINFO=__IMGINFO__;  // logos:  {sel, max, on:[...]}
+  var FONINFO=__FONINFO__;  // fondos: {sel, max, on:[...], color}
+  var GRUPOS={};
 
-  function subirImg(n){
-    var f=el('f'+n).files[0];
-    if(!f){decir('Elige una imagen');return;}
-    var cust=el('a'+n).value==='cust';
-    // La imagen se encoge aqui, en el movil, para que llegue pequena a la placa
-    var img=new Image();
-    img.onload=function(){
-      var w,h;
-      if(cust){
-        w=Math.min(320,Math.max(1,parseInt(el('w'+n).value)||120));
-        h=Math.min(170,Math.max(1,parseInt(el('h'+n).value)||120));
-      } else {
-        var s=Math.min(1,240/img.width);  // tal cual: cabe en la caja, sin deformar
-        w=Math.max(1,Math.round(img.width*s));
-        h=Math.max(1,Math.round(img.height*s));
+  // Fabrica de editores: vale para los logos y para los fondos (misma mecanica)
+  function Grupo(o){
+    var ed={};            // editor de cada hueco: {img, base, zoom, ox, oy}
+    var S=o.pre;          // prefijo de ids de cada hueco ('' logos, 'f' fondos)
+    function cv(n){ return el(S+'cv'+n); }
+
+    // Dibuja el recorte actual (lo que se vera en el login) en el lienzo
+    function dibujar(n){
+      var c=cv(n); if(!c) return;
+      var g=c.getContext('2d'); g.clearRect(0,0,c.width,c.height);
+      var e=ed[n];
+      if(!e||!e.img){
+        g.fillStyle='#0b1118'; g.fillRect(0,0,c.width,c.height);
+        g.fillStyle='#55657a'; g.font='15px sans-serif'; g.textAlign='center';
+        g.fillText('Elige una imagen', c.width/2, c.height/2); return;
       }
-      var c=document.createElement('canvas'); c.width=w; c.height=h;
-      c.getContext('2d').drawImage(img,0,0,w,h);
-      c.toBlob(function(b){
-        if(!b){decir('No se pudo procesar la imagen');return;}
-        var fd=new FormData(); fd.append('img',b,'img.png');
-        decir('Subiendo...');
-        fetch('/subirimg'+n+'?w='+(cust?w:0)+'&h='+(cust?h:0),{method:'POST',body:fd})
-          .then(r=>r.text()).then(decir).catch(()=>decir('No se pudo subir la imagen'));
-      },'image/png');
+      var s=e.base*e.zoom, w=e.img.width*s, h=e.img.height*s;
+      g.drawImage(e.img, (c.width-w)/2+e.ox, (c.height-h)/2+e.oy, w, h);
+    }
+    // Carga una imagen en el editor: los fondos llenan el marco, los logos caben enteros
+    function cargar(n, src){
+      var im=new Image();
+      im.onload=function(){
+        var c=cv(n);
+        var base=o.cubrir ? Math.max(c.width/im.width, c.height/im.height)
+                          : Math.min(c.width/im.width, c.height/im.height);
+        ed[n]={img:im, base:base, zoom:1, ox:0, oy:0};
+        var z=el(S+'z'+n); if(z) z.value=1;
+        dibujar(n);
+      };
+      im.onerror=function(){ decir('No se puede abrir esa imagen'); };
+      im.src=src;
+    }
+    // Arrastrar el lienzo para mover la imagen dentro del recorte
+    function pan(n){
+      var c=cv(n), act=false, px=0, py=0;
+      function k(){ return c.width/c.getBoundingClientRect().width; }
+      c.addEventListener('pointerdown',function(ev){ if(!ed[n]||!ed[n].img)return; act=true; px=ev.clientX; py=ev.clientY; c.setPointerCapture(ev.pointerId); });
+      c.addEventListener('pointermove',function(ev){ if(!act)return; var f=k(); ed[n].ox+=(ev.clientX-px)*f; ed[n].oy+=(ev.clientY-py)*f; px=ev.clientX; py=ev.clientY; dibujar(n); });
+      c.addEventListener('pointerup',function(){ act=false; });
+      c.addEventListener('pointercancel',function(){ act=false; });
+    }
+    function crearCard(n, guardada){
+      el(o.slotsId).insertAdjacentHTML('beforeend',
+        '<div class="slotCard" id="'+S+'slot'+n+'" style="border:1px solid #263244;border-radius:12px;padding:12px;margin-bottom:12px">'
+        +'<b>'+o.etiqueta+' '+(n+1)+'</b>'
+        +'<input type="file" accept="image/*" id="'+S+'f'+n+'" style="display:block;margin:8px 0">'
+        +'<div style="text-align:center"><canvas id="'+S+'cv'+n+'" width="'+o.W+'" height="'+o.H+'" style="width:200px;max-width:100%;aspect-ratio:'+o.W+'/'+o.H+';border-radius:10px;background:#0b1118;touch-action:none;cursor:grab"></canvas></div>'
+        +'<div style="text-align:center;color:#93a4ba;font-size:12px;margin:4px 0">Vista previa en el login: arrastra para mover y usa el zoom</div>'
+        +'<label>Zoom <input type="range" id="'+S+'z'+n+'" min="1" max="4" step="0.01" value="1"></label>'
+        +'<div class="grid"><button onclick="'+o.fnSubir+'('+n+')">Subir</button>'
+        +'<button onclick="'+o.fnBorrar+'('+n+')" style="background:#ff8a5a">Borrar</button></div>'
+        +'</div>');
+      (function(n){
+        el(S+'f'+n).onchange=function(){ var f=this.files[0]; if(f) cargar(n, URL.createObjectURL(f)); };
+        el(S+'z'+n).oninput=function(){ if(ed[n]&&ed[n].img){ ed[n].zoom=parseFloat(this.value); dibujar(n); } };
+      })(n);
+      pan(n);
+      if(guardada) cargar(n, o.src+n+'?t='+Date.now());
+      else dibujar(n);
+    }
+    function refrescar(){
+      var s=el(o.selId), prev=s.value, html='<option value="-1">'+o.ninguna+'</option>';
+      for(var i=0;i<o.info.max;i++) if(o.info.on[i]) html+='<option value="'+i+'">'+o.etiqueta+' '+(i+1)+'</option>';
+      s.innerHTML=html;
+      s.value=(prev===''?String(o.info.sel):prev);
+      if(s.selectedIndex<0) s.value='-1';
+    }
+    function actualizarBtn(){
+      var hay=false;
+      for(var i=0;i<o.info.max;i++) if(!el(S+'slot'+i)){ hay=true; break; }
+      el(o.btnId).style.display=hay?'':'none';
+    }
+    this.elegir=function(){ return pedir(o.epSel+'?n='+el(o.selId).value); };
+    this.anadir=function(){
+      var n=-1;
+      for(var i=0;i<o.info.max;i++) if(!el(S+'slot'+i)){ n=i; break; }
+      if(n<0){ decir('No caben mas imagenes'); return; }
+      crearCard(n, false); actualizarBtn();
     };
-    img.onerror=function(){decir('No se puede abrir esa imagen');};
-    img.src=URL.createObjectURL(f);
+    this.subir=function(n){
+      if(!ed[n]||!ed[n].img){ decir('Elige una imagen para '+o.etiqueta.toLowerCase()+' '+(n+1)); return; }
+      cv(n).toBlob(function(b){
+        if(!b){ decir('No se pudo procesar la imagen'); return; }
+        var fd=new FormData(); fd.append('img', b, o.tipo==='image/png'?'img.png':'img.jpg');
+        decir('Subiendo...');
+        fetch(o.epSubir+n,{method:'POST',body:fd})
+          .then(r=>{ if(!r.ok)throw 0; return r.text(); })
+          .then(function(t){ o.info.on[n]=true; refrescar(); decir(t); })
+          .catch(()=>decir('No se pudo subir la imagen'));
+      }, o.tipo, o.calidad);
+    };
+    this.borrar=function(n){
+      if(!confirm('Borrar '+o.etiqueta.toLowerCase()+' '+(n+1)+'?')) return;
+      return fetch(o.epBorrar+n).then(r=>r.text()).then(function(t){
+        o.info.on[n]=false; ed[n]=null;
+        var card=el(S+'slot'+n); if(card) card.remove();
+        refrescar(); actualizarBtn(); decir(t);
+      }).catch(()=>decir('Sin conexion con la placa'));
+    };
+    this.iniciar=function(){
+      for(var i=0;i<o.info.max;i++) if(o.info.on[i]) crearCard(i, true);
+      refrescar(); actualizarBtn();
+    };
   }
-  function borrarImg(n){
-    if(!confirm('Borrar la imagen '+(n+1)+'?'))return;
-    return pedir('/borrarimg'+n);
-  }
+
+  GRUPOS.logo=new Grupo({info:IMGINFO, pre:'', W:240, H:240, cubrir:false,
+    tipo:'image/png', calidad:1, etiqueta:'Imagen', ninguna:'Ninguna',
+    src:'/img', epSubir:'/subirimg', epBorrar:'/borrarimg', epSel:'/imgsel',
+    selId:'imgsel', slotsId:'slots', btnId:'btnAnadir', fnSubir:'subirImg', fnBorrar:'borrarImg'});
+  GRUPOS.fondo=new Grupo({info:FONINFO, pre:'f', W:360, H:640, cubrir:true,
+    tipo:'image/jpeg', calidad:0.82, etiqueta:'Fondo', ninguna:'Solo color',
+    src:'/fon', epSubir:'/subirfon', epBorrar:'/borrarfon', epSel:'/fonsel',
+    selId:'fonsel', slotsId:'fslots', btnId:'btnAnadirFon', fnSubir:'subirFon', fnBorrar:'borrarFon'});
+
+  // Enlaces desde los onclick del HTML a cada grupo
+  function subirImg(n){ GRUPOS.logo.subir(n); }
+  function borrarImg(n){ GRUPOS.logo.borrar(n); }
+  function anadirImg(){ GRUPOS.logo.anadir(); }
+  function elegirImg(){ GRUPOS.logo.elegir(); }
+  function subirFon(n){ GRUPOS.fondo.subir(n); }
+  function borrarFon(n){ GRUPOS.fondo.borrar(n); }
+  function anadirFon(){ GRUPOS.fondo.anadir(); }
+  function elegirFon(){ GRUPOS.fondo.elegir(); }
+  function cambiarColorFondo(){ return pedir('/foncolor?c='+encodeURIComponent(el('fcolor').value)); }
+
+  GRUPOS.logo.iniciar();
+  GRUPOS.fondo.iniciar();
+  el('fcolor').value=FONINFO.color;
 
   function borrarSecretos(){
     var c=prompt('Clave de secretos para borrar los registros:');
@@ -526,35 +623,113 @@ void enviarPagina() {
   String pagina = FPSTR(PAGINA);
   pagina.replace("__TITULO__", tituloLogin);
 
+  // Solo se muestra la imagen elegida (si esta activa); ya viene recortada
   String imgs = "";
-  for (int n = 0; n < 3; n++) {
-    if (!imgActiva[n]) continue;
-    String est = "display:block;margin:0 auto 12px;border-radius:10px;";
-    if (imgW[n] > 0 && imgH[n] > 0) {  // ancho y alto a gusto (puede deformar)
-      est += "width:" + String(imgW[n]) + "px;height:" + String(imgH[n]) + "px;object-fit:fill;";
-    } else {  // tal cual: cabe en la caja sin deformarse
-      est += "max-width:100%;height:auto;";
-    }
-    imgs += "<img src=\"/img" + String(n) + "\" style=\"" + est + "\">";
+  int n = imgSeleccion;
+  if (n >= 0 && n < MAX_IMGS && imgActiva[n]) {
+    imgs = "<img src=\"/img" + String(n) +
+           "\" style=\"display:block;margin:0 auto 12px;border-radius:10px;max-width:100%;height:auto;\">";
   }
   pagina.replace("__IMAGENES__", imgs);
+
+  // Estado de las imagenes para la configuracion (elegida, maximo y huecos activos)
+  String info = "{\"sel\":" + String(imgSeleccion) + ",\"max\":" + String(MAX_IMGS) + ",\"on\":[";
+  for (int i = 0; i < MAX_IMGS; i++) {
+    info += imgActiva[i] ? "true" : "false";
+    if (i < MAX_IMGS - 1) info += ",";
+  }
+  info += "]}";
+  pagina.replace("__IMGINFO__", info);
+
+  // Fondo del login: el color siempre, y encima la imagen elegida si hay
+  String fondoCss = "background: " + colorFondo + ";";
+  if (fonSeleccion >= 0 && fonSeleccion < MAX_FONDOS && fonActiva[fonSeleccion]) {
+    fondoCss = "background: " + colorFondo + " url('/fon" + String(fonSeleccion) +
+               "') center/cover no-repeat;";
+  }
+  pagina.replace("__FONDOCSS__", fondoCss);
+
+  // Estado de los fondos para la configuracion (incluye el color)
+  String fon = "{\"sel\":" + String(fonSeleccion) + ",\"max\":" + String(MAX_FONDOS) +
+               ",\"color\":\"" + colorFondo + "\",\"on\":[";
+  for (int i = 0; i < MAX_FONDOS; i++) {
+    fon += fonActiva[i] ? "true" : "false";
+    if (i < MAX_FONDOS - 1) fon += ",";
+  }
+  fon += "]}";
+  pagina.replace("__FONINFO__", fon);
 
   servidor.send(200, "text/html; charset=utf-8", pagina);
 }
 
 // Envia el archivo de una imagen guardada
 void enviarImg(int n) {
-  if (!LittleFS.exists(ARCH_IMG[n])) { servidor.send(404, "text/plain", ""); return; }
-  File f = LittleFS.open(ARCH_IMG[n], "r");
+  if (n < 0 || n >= MAX_IMGS || !LittleFS.exists(archImg(n))) {
+    servidor.send(404, "text/plain", ""); return;
+  }
+  File f = LittleFS.open(archImg(n), "r");
   String tipo = config.getString(("i" + String(n) + "t").c_str(), "image/png");
   servidor.streamFile(f, tipo);
   f.close();
 }
 
-// Borra una imagen; deja de verse al reiniciar (hasta entonces sigue la de antes)
+// Borra una imagen; deja de verse enseguida y libera el hueco
 void borrarImg(int n) {
+  if (n < 0 || n >= MAX_IMGS) { responder(400, "Hueco incorrecto"); return; }
   config.putBool(("i" + String(n) + "on").c_str(), false);
-  responder(200, "Imagen borrada. Dejara de verse al reiniciar la placa");
+  LittleFS.remove(archImg(n));
+  imgActiva[n] = false;
+  if (imgSeleccion == n) { imgSeleccion = -1; config.putInt("imgsel", -1); }
+  responder(200, "Imagen borrada");
+}
+
+// Elige que imagen se muestra en el login (-1 = ninguna). Tiene efecto enseguida.
+void seleccionarImg() {
+  int n = constrain((int)servidor.arg("n").toInt(), -1, MAX_IMGS - 1);
+  imgSeleccion = n;
+  config.putInt("imgsel", n);
+  responder(200, n < 0 ? "No se mostrara ninguna imagen" : "Imagen elegida");
+}
+
+// --- Fondos del login: mismas operaciones que las imagenes ---
+void enviarFon(int n) {
+  if (n < 0 || n >= MAX_FONDOS || !LittleFS.exists(archFon(n))) {
+    servidor.send(404, "text/plain", ""); return;
+  }
+  File f = LittleFS.open(archFon(n), "r");
+  String tipo = config.getString(("f" + String(n) + "t").c_str(), "image/jpeg");
+  servidor.streamFile(f, tipo);
+  f.close();
+}
+
+void borrarFon(int n) {
+  if (n < 0 || n >= MAX_FONDOS) { responder(400, "Hueco incorrecto"); return; }
+  config.putBool(("f" + String(n) + "on").c_str(), false);
+  LittleFS.remove(archFon(n));
+  fonActiva[n] = false;
+  if (fonSeleccion == n) { fonSeleccion = -1; config.putInt("fonsel", -1); }
+  responder(200, "Fondo borrado");
+}
+
+// Elige el fondo (-1 = solo color). Tiene efecto enseguida.
+void seleccionarFon() {
+  int n = constrain((int)servidor.arg("n").toInt(), -1, MAX_FONDOS - 1);
+  fonSeleccion = n;
+  config.putInt("fonsel", n);
+  responder(200, n < 0 ? "Fondo de solo color" : "Fondo elegido");
+}
+
+// Guarda el color del fondo (texto #rrggbb). Tiene efecto enseguida.
+void colorFon() {
+  String c = servidor.arg("c");
+  c.trim();
+  // Solo un color valido: # y 6 digitos hexadecimales
+  bool valido = c.length() == 7 && c[0] == '#';
+  for (size_t i = 1; valido && i < c.length(); i++) valido = isxdigit(c[i]);
+  if (!valido) { responder(400, "Color incorrecto"); return; }
+  colorFondo = c;
+  config.putString("foncolor", c);
+  responder(200, "Color del fondo guardado");
 }
 
 // Recibe el archivo de la imagen a trozos y lo guarda en un temporal
@@ -578,17 +753,18 @@ void recibirSubida() {
 
 // Al terminar la subida: si ha ido bien, pasa el temporal al hueco y guarda el tamano
 void terminarSubida() {
-  Serial.printf("Subida imagen hueco %d: %u bytes, %s\n",
+  Serial.printf("Subida %s hueco %d: %u bytes, %s\n", subiendoFondo ? "fondo" : "imagen",
                 slotSubiendo, (unsigned)subidaBytes, subidaBien ? "OK" : "FALLO");
+  String destino = subiendoFondo ? archFon(slotSubiendo) : archImg(slotSubiendo);
+  String base = (subiendoFondo ? "f" : "i") + String(slotSubiendo);
   if (subidaBien) {
-    LittleFS.remove(ARCH_IMG[slotSubiendo]);
-    if (LittleFS.rename(ARCH_TMP, ARCH_IMG[slotSubiendo])) {
-      String base = "i" + String(slotSubiendo);
-      config.putInt((base + "w").c_str(), constrain((int)servidor.arg("w").toInt(), 0, 320));
-      config.putInt((base + "h").c_str(), constrain((int)servidor.arg("h").toInt(), 0, 170));
+    LittleFS.remove(destino);
+    if (LittleFS.rename(ARCH_TMP, destino)) {
       config.putString((base + "t").c_str(), tipoSubida);
       config.putBool((base + "on").c_str(), true);
-      responder(200, "Imagen guardada. Se vera al reiniciar la placa");
+      if (subiendoFondo) fonActiva[slotSubiendo] = true;  // disponible enseguida
+      else imgActiva[slotSubiendo] = true;
+      responder(200, subiendoFondo ? "Fondo guardado" : "Imagen guardada");
     } else {
       responder(500, "No se ha podido guardar la imagen");
     }
@@ -800,14 +976,25 @@ void iniciarWifi() {
   servidor.on("/reiniciar", recibirReiniciar);
   servidor.on("/secretos", verSecretos);
   servidor.on("/borrarsecretos", borrarSecretos);
+  servidor.on("/imgsel", seleccionarImg);
+  servidor.on("/fonsel", seleccionarFon);
+  servidor.on("/foncolor", colorFon);
 
   // Imagenes del login: ver, subir y borrar cada hueco
-  for (int n = 0; n < 3; n++) {
+  for (int n = 0; n < MAX_IMGS; n++) {
     servidor.on(("/img" + String(n)).c_str(), [n]() { enviarImg(n); });
     servidor.on(("/borrarimg" + String(n)).c_str(), [n]() { borrarImg(n); });
     servidor.on(("/subirimg" + String(n)).c_str(), HTTP_POST,
                 []() { terminarSubida(); },
-                [n]() { slotSubiendo = n; recibirSubida(); });
+                [n]() { slotSubiendo = n; subiendoFondo = false; recibirSubida(); });
+  }
+  // Fondos del login: ver, subir y borrar cada hueco
+  for (int n = 0; n < MAX_FONDOS; n++) {
+    servidor.on(("/fon" + String(n)).c_str(), [n]() { enviarFon(n); });
+    servidor.on(("/borrarfon" + String(n)).c_str(), [n]() { borrarFon(n); });
+    servidor.on(("/subirfon" + String(n)).c_str(), HTTP_POST,
+                []() { terminarSubida(); },
+                [n]() { slotSubiendo = n; subiendoFondo = true; recibirSubida(); });
   }
   servidor.onNotFound(redirigirAlLogin);  // las paginas de prueba abren el login
   servidor.enableDelay(false);
@@ -857,18 +1044,76 @@ void setup() {
   else Serial.printf("Memoria de archivos: %u de %u bytes usados\n",
                      (unsigned)LittleFS.usedBytes(), (unsigned)LittleFS.totalBytes());
   LittleFS.remove(ARCH_TMP);  // por si quedo una subida a medias
-  for (int n = 0; n < 3; n++) {
-    String base = "i" + String(n);
-    bool encendida = config.getBool((base + "on").c_str(), false);
-    if (encendida && LittleFS.exists(ARCH_IMG[n])) {
-      imgActiva[n] = true;
-      imgW[n] = config.getInt((base + "w").c_str(), 0);
-      imgH[n] = config.getInt((base + "h").c_str(), 0);
-    } else {
-      imgActiva[n] = false;
-      if (!encendida) LittleFS.remove(ARCH_IMG[n]);  // limpia una imagen borrada
+
+  // Imagenes que vienen de fabrica. La version evita volver a sembrarlas
+  // y no pisa las que subas tu luego.
+  int sembrado = config.getInt("imgseedv", 0);
+  if (sembrado == 0 && config.getBool("imgseed", false)) sembrado = 1;  // build anterior
+  if (sembrado < 1) {  // hueco 1: el logo que habia junto al titulo
+    File f = LittleFS.open(archImg(0), "w");
+    if (f) {
+      f.write(LOGO_PNG, LOGO_PNG_LEN);
+      f.close();
+      config.putBool("i0on", true);
+      config.putString("i0t", "image/png");
+      config.putInt("imgsel", 0);  // por defecto se muestra el logo
     }
   }
+  if (sembrado < 2) {  // hueco 2: el logo de Telepizza
+    File f = LittleFS.open(archImg(1), "w");
+    if (f) {
+      f.write(TELE_PNG, TELE_PNG_LEN);
+      f.close();
+      config.putBool("i1on", true);
+      config.putString("i1t", "image/png");
+    }
+  }
+  if (sembrado < 3) {  // hueco 3: el logo de Elite Disco
+    File f = LittleFS.open(archImg(2), "w");
+    if (f) {
+      f.write(ELITE_IMG, ELITE_IMG_LEN);
+      f.close();
+      config.putBool("i2on", true);
+      config.putString("i2t", ELITE_TIPO);
+    }
+  }
+  config.putInt("imgseedv", 3);
+
+  // Fondo de fabrica: el poster de Noche Buena en el hueco 1 de fondos
+  if (config.getInt("fonseedv", 0) < 1) {
+    File f = LittleFS.open(archFon(0), "w");
+    if (f) {
+      f.write(NB_IMG, NB_IMG_LEN);
+      f.close();
+      config.putBool("f0on", true);
+      config.putString("f0t", NB_TIPO);
+      config.putInt("fonsel", 0);  // por defecto se muestra el poster
+    }
+    config.putInt("fonseedv", 1);
+  }
+
+  for (int n = 0; n < MAX_IMGS; n++) {
+    bool encendida = config.getBool(("i" + String(n) + "on").c_str(), false);
+    if (encendida && LittleFS.exists(archImg(n))) {
+      imgActiva[n] = true;
+    } else {
+      imgActiva[n] = false;
+      if (!encendida) LittleFS.remove(archImg(n));  // limpia una imagen borrada
+    }
+  }
+  imgSeleccion = config.getInt("imgsel", 0);  // que imagen se muestra en el login
+
+  for (int n = 0; n < MAX_FONDOS; n++) {
+    bool encendida = config.getBool(("f" + String(n) + "on").c_str(), false);
+    if (encendida && LittleFS.exists(archFon(n))) {
+      fonActiva[n] = true;
+    } else {
+      fonActiva[n] = false;
+      if (!encendida) LittleFS.remove(archFon(n));  // limpia un fondo borrado
+    }
+  }
+  fonSeleccion = config.getInt("fonsel", 0);         // fondo que se muestra
+  colorFondo = config.getString("foncolor", "#140000");  // color del fondo
 
   pinMode(BOTON, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(BOTON), alCambiar, CHANGE);
