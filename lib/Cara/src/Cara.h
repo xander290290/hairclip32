@@ -18,8 +18,9 @@ struct CaraColores {
 class Cara {
 public:
   // En el orden en que van pasando con siguienteExpresion()
+  // CONTADOR muestra a su derecha el numero de logins incorrectos
   enum Expresion { SONRIENTE, ENFADADO, TRISTE, ANGUSTIADO, MAREADO,
-                   PENSANDO, DURMIENDO, CON_SUENO, TOTAL_EXPRESIONES };
+                   PENSANDO, DURMIENDO, CON_SUENO, CONTADOR, TOTAL_EXPRESIONES };
 
   // mostrar: funcion que pinta y envia un fotograma; los gestos la llaman
   // en cada paso de la animacion (suele llamar a su vez a dibujar())
@@ -30,6 +31,12 @@ public:
   void siguienteExpresion();  // despues de la ultima vuelve a sonriente
   void ponerExpresion(Expresion e) { _expresion = e; }
   Expresion expresion() const { return _expresion; }
+
+  // Contador de logins incorrectos
+  void ponerContador(int n) { _contador = n; }
+  // Avisa: durante unos segundos muestra la cara de aviso con el numero n
+  void avisar(int n);
+  bool avisando() const { return millis() < _avisoHasta; }
 
   // Gestos: no vuelven hasta que acaba la animacion
   void parpadear();  // solo si la expresion tiene los ojos abiertos
@@ -66,6 +73,8 @@ private:
   void dibujarPensando(int izq, int der, int boca);
   void dibujarDurmiendo(int izq, int der, int boca);
   void dibujarConSueno(int izq, int der, int boca);
+  void dibujarAviso(int izq, int der, int boca);  // cara de aviso
+  void dibujarNumero(int n);                       // numero a la derecha de la cara
 
   Adafruit_GFX& _lienzo;
   CaraColores _c;
@@ -79,4 +88,8 @@ private:
   unsigned long _inicioSolo = 0;      // cuando empezo a mirar
   unsigned long _proximaSola = 3000;  // cuando toca la siguiente vez
   bool _haciendoGesto = false;
+
+  int _contador = 0;            // logins incorrectos que se muestran
+  int _contadorAviso = 0;       // numero que se muestra durante el aviso
+  unsigned long _avisoHasta = 0;  // hasta cuando dura el aviso
 };

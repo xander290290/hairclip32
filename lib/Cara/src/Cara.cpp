@@ -29,6 +29,8 @@ const int SOLA_QUIETA = 900;         // lo que se queda mirando
 const int SOLA_VUELTA = 350;         // lo que tarda en volver al centro
 const int SOLA_ESPERA_MIN = 4000;    // tiempo entre una mirada y la siguiente...
 const int SOLA_ESPERA_MAX = 9000;    // ...elegido al azar entre estos dos
+
+const int DURACION_AVISO = 1600;     // cuanto se ve la cara de aviso
 }
 
 Cara::Cara(Adafruit_GFX& lienzo, const CaraColores& colores, void (*mostrar)())
@@ -205,13 +207,48 @@ void Cara::dibujarConSueno(int izq, int der, int boca) {
   }
 }
 
+void Cara::avisar(int n) {
+  _contadorAviso = n;
+  _avisoHasta = millis() + DURACION_AVISO;
+}
+
+// Numero grande a la derecha de la cara, que flota con ella
+void Cara::dibujarNumero(int n) {
+  String s = String(n);
+  int tam = 5;
+  int ancho = (int)s.length() * 6 * tam;
+  _lienzo.setTextSize(tam);
+  _lienzo.setTextColor(_c.cara);
+  _lienzo.setCursor(312 - ancho, 65 + _flotar);  // pegado a la derecha
+  _lienzo.print(s);
+}
+
+// Cara de aviso: cejas levantadas, ojos muy abiertos y boca de sorpresa
+void Cara::dibujarAviso(int izq, int der, int boca) {
+  arco(izq, OJO_Y - 32, 18, 7, 3, _c.cara);  // cejas levantadas
+  arco(der, OJO_Y - 32, 18, 7, 3, _c.cara);
+  dibujarOjo(izq, OJO_Y + 2, OJO_ALTO);
+  dibujarOjo(der, OJO_Y + 2, OJO_ALTO);
+  circulo(boca, 130, 14, _c.cara);   // boca abierta
+  circulo(boca, 130, 8, _c.fondo);
+}
+
 void Cara::dibujar() {
   _lienzo.fillScreen(_c.fondo);
   _flotar = lroundf(FLOTAR_ALTURA * sinf(2 * PI * (millis() % (unsigned long)FLOTAR_PERIODO) / FLOTAR_PERIODO));
-  int mirada = _mirada + miradaSola();
+
+  // Con numero (aviso o contador) la cara se queda centrada, sin mirar a los lados
+  bool conNumero = avisando() || _expresion == CONTADOR;
+  int mirada = _mirada + (conNumero ? 0 : miradaSola());
   int izq = OJO_IZQ_X + mirada;
   int der = OJO_DER_X + mirada;
   int boca = BOCA_X + mirada / 2;
+
+  if (avisando()) {  // tapa cualquier expresion durante el aviso
+    dibujarAviso(izq, der, boca);
+    dibujarNumero(_contadorAviso);
+    return;
+  }
 
   switch (_expresion) {
     case ENFADADO:   dibujarEnfadado(izq, der, boca); break;
@@ -221,6 +258,7 @@ void Cara::dibujar() {
     case PENSANDO:   dibujarPensando(izq, der, boca); break;
     case DURMIENDO:  dibujarDurmiendo(izq, der, boca); break;
     case CON_SUENO:  dibujarConSueno(izq, der, boca); break;
+    case CONTADOR:   dibujarSonriente(izq, der, boca); dibujarNumero(_contador); break;
     default:         dibujarSonriente(izq, der, boca); break;
   }
 }
